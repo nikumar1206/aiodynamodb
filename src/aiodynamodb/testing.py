@@ -19,7 +19,7 @@ _FAKE_AWS_CREDENTIALS = {
 async def mock_dynamodb(
     *models: type[DynamoModel],
     patch_env: bool = True,
-) -> AsyncGenerator[DynamoDB]:
+) -> AsyncGenerator[DynamoDB, None]:
     """Async context manager that provides a mocked DynamoDB instance for testing.
 
     Starts the aiomoto mock, creates tables for all provided models, and yields
