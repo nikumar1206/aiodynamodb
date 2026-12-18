@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import cast
 
 import pytest
 from boto3.dynamodb.conditions import Attr
@@ -23,7 +22,7 @@ from aiodynamodb.custom_types import Timestamp
 from tests.unit.entities import Basket, ComplexOrder, Item, User, UserType, UserTypeT, UserVersion
 
 
-async def test_transact_write_applies_put_delete_and_condition(db):
+async def test_transact_write_applies_put_delete_and_condition(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice"))
     await db.put(User(user_id="u2", name="Bob"))
 
@@ -43,12 +42,12 @@ async def test_transact_write_applies_put_delete_and_condition(db):
     assert await db.get(User, hash_key="u3") == User(user_id="u3", name="Carol", email=None)
 
 
-async def test_transact_write_condition_check_requires_expression(db):
+async def test_transact_write_condition_check_requires_expression(db: DynamoDB):
     with pytest.raises(TypeError):
         await db.transact_write([TransactConditionCheck(User, hash_key="u1")])
 
 
-async def test_transact_get_parses_models_and_serializes_custom_keys(db):
+async def test_transact_get_parses_models_and_serializes_custom_keys(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo")])
     await db.put(User(user_id="u1", name="Alice", email="alice@example.com"))
     await db.put(
@@ -98,7 +97,7 @@ async def test_transact_get_accepts_projection_expression(db: DynamoDB):
     assert user_1.name == "Alice"
 
 
-async def test_transact_write_supports_update_operation(db):
+async def test_transact_write_supports_update_operation(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo")])
     await db.put(
         ComplexOrder(order_id="o1", created_at=datetime(2020, 1, 1, tzinfo=TzInfo()), total=100, basket=basket)
@@ -119,7 +118,7 @@ async def test_transact_write_supports_update_operation(db):
     assert updated.total == 250
 
 
-async def test_transact_write_update_serializes_timestamp_fields(db):
+async def test_transact_write_update_serializes_timestamp_fields(db: DynamoDB):
     @table("transact_update_events")
     class Event(DynamoModel):
         event_id: HashKey[str]
@@ -141,7 +140,7 @@ async def test_transact_write_update_serializes_timestamp_fields(db):
     assert updated == Event(event_id="e1", processed_at=ts)
 
 
-async def test_transact_write_update_supports_nested_field_paths(db):
+async def test_transact_write_update_supports_nested_field_paths(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo")])
     created_at = datetime(2020, 1, 1, tzinfo=TzInfo())
     await db.put(ComplexOrder(order_id="o1", created_at=created_at, total=100, basket=basket))
@@ -160,7 +159,7 @@ async def test_transact_write_update_supports_nested_field_paths(db):
     assert updated.basket.items[0].qty == 8
 
 
-async def test_transact_get_supports_enum_keys_and_projection(db):
+async def test_transact_get_supports_enum_keys_and_projection(db: DynamoDB):
     await db.put(UserType(user_type=UserTypeT.bar, name="Alice"))
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
 
@@ -200,11 +199,10 @@ def test_transact_get_projection_parses_partial_raw_enum_key_model():
 
 
 async def test_transact_write_supports_enum_key_operations(db: DynamoDB) -> None:
-    client = cast(DynamoDB, db)
-    await client.put(UserType(user_type=UserTypeT.foo, name="Existing"))
-    await client.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
+    await db.put(UserType(user_type=UserTypeT.foo, name="Existing"))
+    await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
 
-    await client.transact_write([
+    await db.transact_write([
         TransactPut(UserType(user_type=UserTypeT.bar, name="Alice")),
         TransactConditionCheck(
             UserType,
@@ -219,10 +217,10 @@ async def test_transact_write_supports_enum_key_operations(db: DynamoDB) -> None
         ),
     ])
 
-    await client.transact_write([
+    await db.transact_write([
         TransactDelete(UserType, hash_key=UserTypeT.bar),
     ])
 
-    updated = await client.get(UserVersion, hash_key="u1", range_key=UserTypeT.foo)
+    updated = await db.get(UserVersion, hash_key="u1", range_key=UserTypeT.foo)
     assert updated == UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob Updated")
-    assert await client.get(UserType, hash_key=UserTypeT.bar) is None
+    assert await db.get(UserType, hash_key=UserTypeT.bar) is None
