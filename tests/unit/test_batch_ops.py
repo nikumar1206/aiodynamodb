@@ -3,11 +3,11 @@ from datetime import datetime
 import pytest
 from pydantic_core import TzInfo
 
-from aiodynamodb import BatchDelete, BatchGet, BatchPut, ProjectionAttr
+from aiodynamodb import BatchDelete, BatchGet, BatchPut, DynamoDB, ProjectionAttr
 from tests.unit.entities import Basket, ComplexOrder, Item, User, UserType, UserTypeT, UserVersion
 
 
-async def test_batch_write_applies_put_and_delete(db):
+async def test_batch_write_applies_put_and_delete(db: DynamoDB):
     await db.put(User(user_id="u2", name="Bob"))
 
     result = await db.batch_write(
@@ -24,7 +24,7 @@ async def test_batch_write_applies_put_and_delete(db):
     assert await db.get(User, hash_key="u2") is None
 
 
-async def test_batch_get_groups_requests_and_parses_typed_models(db):
+async def test_batch_get_groups_requests_and_parses_typed_models(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo")])
     await db.put(User(user_id="u1", name="Alice", email="alice@example.com"))
     await db.put(
@@ -58,7 +58,7 @@ async def test_batch_get_groups_requests_and_parses_typed_models(db):
     assert result.unprocessed_keys == {}
 
 
-async def test_batch_get_rejects_conflicting_projection_for_same_table(db):
+async def test_batch_get_rejects_conflicting_projection_for_same_table(db: DynamoDB):
     with pytest.raises(ValueError):
         await db.batch_get([
             BatchGet(User, hash_key="u1", projection_expression=[ProjectionAttr("user_id")]),
@@ -66,7 +66,7 @@ async def test_batch_get_rejects_conflicting_projection_for_same_table(db):
         ])
 
 
-async def test_batch_get_returns_model_instances(db):
+async def test_batch_get_returns_model_instances(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice", email="alice@example.com"))
 
     result = await db.batch_get([BatchGet(User, hash_key="u1")])
@@ -74,7 +74,7 @@ async def test_batch_get_returns_model_instances(db):
     assert result.items[User] == [User(user_id="u1", name="Alice", email="alice@example.com")]
 
 
-async def test_batch_write_supports_enum_keys(db):
+async def test_batch_write_supports_enum_keys(db: DynamoDB):
     await db.batch_write([
         BatchPut(UserType(user_type=UserTypeT.bar, name="Alice")),
         BatchPut(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob")),
@@ -89,7 +89,7 @@ async def test_batch_write_supports_enum_keys(db):
     assert await db.get(UserVersion, hash_key="u1", range_key=UserTypeT.foo) is None
 
 
-async def test_batch_get_supports_enum_keys_and_projection(db):
+async def test_batch_get_supports_enum_keys_and_projection(db: DynamoDB):
     await db.put(UserType(user_type=UserTypeT.bar, name="Alice"))
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
 

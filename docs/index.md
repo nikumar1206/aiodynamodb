@@ -10,7 +10,7 @@ pip install aiodynamodb
 
 ## Features
 
-- **Fully async** — built on `aioboto3` and designed for async Python applications (like FastAPI!).
+- **Fully async** — built on `aiobotocore` and designed for async Python applications (like FastAPI!).
 - **Pydantic** — DynamoDB tables are represented as Pydantic models, which handles data validation and serialization.
 - **Fully Typed** - All public and private methods are typed and mypy-compliant.
 - **Light and Performant** — Most overhead is due to network or data 

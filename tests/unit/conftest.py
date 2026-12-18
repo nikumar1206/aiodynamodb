@@ -8,6 +8,6 @@ from tests.unit.entities import ComplexOrder, Order, StatusUser, User, UserType,
 
 
 @pytest.fixture
-async def db() -> AsyncGenerator[DynamoDB]:
-    async with mock_dynamodb(User, Order, ComplexOrder, UserType, UserVersion, StatusUser) as db:
-        yield db
+async def db() -> AsyncGenerator[DynamoDB, None]:
+    async with mock_dynamodb(User, Order, ComplexOrder, UserType, UserVersion, StatusUser) as client:
+        yield client

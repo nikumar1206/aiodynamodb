@@ -6,7 +6,7 @@ from boto3.dynamodb.conditions import Attr
 from pydantic import BaseModel
 from pydantic_core import TzInfo
 
-from aiodynamodb import DynamoModel, HashKey, ProjectionAttr, table
+from aiodynamodb import DynamoDB, DynamoModel, HashKey, ProjectionAttr, table
 from tests.unit.entities import (
     Basket,
     ComplexOrder,
@@ -21,7 +21,7 @@ from tests.unit.entities import (
 )
 
 
-async def test_put_and_get(db):
+async def test_put_and_get(db: DynamoDB):
     user = User(user_id="u1", name="Alice", email="alice@example.com")
     await db.put(user)
 
@@ -34,7 +34,7 @@ async def test_put_and_get(db):
     }
 
 
-async def test_put_with_condition(db):
+async def test_put_with_condition(db: DynamoDB):
     user = User(user_id="u1", name="Alice", email="alice@example.com")
     ex = await db.exceptions()
     with pytest.raises(ex.ConditionalCheckFailedException):
@@ -47,12 +47,12 @@ async def test_put_with_condition(db):
     assert fetched == User(user_id="u1", name="Alice", email="alice@example.com")
 
 
-async def test_get_nonexistent(db):
+async def test_get_nonexistent(db: DynamoDB):
     fetched = await db.get(User, hash_key="does-not-exist")
     assert fetched is None
 
 
-async def test_put_overwrites(db):
+async def test_put_overwrites(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice"))
     await db.put(User(user_id="u1", name="Bob"))
 
@@ -65,7 +65,7 @@ async def test_put_overwrites(db):
     }
 
 
-async def test_composite_key_put_and_get(db):
+async def test_composite_key_put_and_get(db: DynamoDB):
     order = Order(order_id="o1", created_at="2026-01-01T00:00:00", total=100)
     await db.put(order)
 
@@ -78,7 +78,7 @@ async def test_composite_key_put_and_get(db):
     }
 
 
-async def test_nested_generic_enum_roundtrip(db):
+async def test_nested_generic_enum_roundtrip(db: DynamoDB):
     class Status(Enum):
         active = "active"
 
@@ -99,7 +99,7 @@ async def test_nested_generic_enum_roundtrip(db):
     assert await db.get(NestedEnumOrder, hash_key="o1") == order
 
 
-async def test_composite_key_different_range_keys(db):
+async def test_composite_key_different_range_keys(db: DynamoDB):
     await db.put(Order(order_id="o1", created_at="2026-01-01", total=100))
     await db.put(Order(order_id="o1", created_at="2026-01-02", total=200))
 
@@ -120,7 +120,7 @@ async def test_composite_key_different_range_keys(db):
     }
 
 
-async def test_get_supports_projection_expression_model(db):
+async def test_get_supports_projection_expression_model(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice", email="alice@example.com"))
 
     fetched = await db.get(
@@ -133,7 +133,7 @@ async def test_get_supports_projection_expression_model(db):
     assert fetched == User(user_id="u1", name="Alice")
 
 
-async def test_get_supports_projection_expression_single_field(db):
+async def test_get_supports_projection_expression_single_field(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice", email="alice@example.com"))
 
     # project all required fields so Pydantic validation succeeds
@@ -148,7 +148,7 @@ async def test_get_supports_projection_expression_single_field(db):
     assert fetched.email is None
 
 
-async def test_get_supports_specific_list_element(db):
+async def test_get_supports_specific_list_element(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo"), Item(qty=2, price=5.5, name="bar")])
 
     created_at = datetime(2026, 1, 1, tzinfo=TzInfo())
@@ -160,7 +160,7 @@ async def test_get_supports_specific_list_element(db):
     assert fetched.basket.items[1].name == "bar"
 
 
-async def test_delete_removes_item(db):
+async def test_delete_removes_item(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice"))
     assert await db.get(User, hash_key="u1") is not None
 
@@ -168,7 +168,7 @@ async def test_delete_removes_item(db):
     assert await db.get(User, hash_key="u1") is None
 
 
-async def test_delete_composite_key(db):
+async def test_delete_composite_key(db: DynamoDB):
     order = Order(order_id="o1", created_at="2026-01-01", total=100)
     await db.put(order)
     assert await db.get(Order, hash_key="o1", range_key="2026-01-01") is not None
@@ -177,12 +177,12 @@ async def test_delete_composite_key(db):
     assert await db.get(Order, hash_key="o1", range_key="2026-01-01") is None
 
 
-async def test_delete_nonexistent_item_is_noop(db):
+async def test_delete_nonexistent_item_is_noop(db: DynamoDB):
     # deleting a non-existent item should not raise
     await db.delete(User, hash_key="does-not-exist")
 
 
-async def test_delete_with_condition_expression(db):
+async def test_delete_with_condition_expression(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice"))
     ex = await db.exceptions()
     with pytest.raises(ex.ConditionalCheckFailedException):
@@ -194,7 +194,7 @@ async def test_delete_with_condition_expression(db):
     assert await db.get(User, hash_key="u1") is None
 
 
-async def test_bytes_hash_key_roundtrip(db):
+async def test_bytes_hash_key_roundtrip(db: DynamoDB):
     @table("binary_items")
     class BinaryItem(DynamoModel):
         key_id: HashKey[bytes]
@@ -209,7 +209,7 @@ async def test_bytes_hash_key_roundtrip(db):
     assert fetched.value == "hello"
 
 
-async def test_get_supports_specific_set_member(db):
+async def test_get_supports_specific_set_member(db: DynamoDB):
     @table("tagged_users")
     class TaggedUser(DynamoModel):
         user_id: HashKey[str]
@@ -224,21 +224,21 @@ async def test_get_supports_specific_set_member(db):
     assert "beta" in fetched.tags
 
 
-async def test_hash_key_enum(db):
+async def test_hash_key_enum(db: DynamoDB):
     await db.put(UserType(user_type=UserTypeT.bar, name="Alice"))
     await db.put(UserType(user_type=UserTypeT.foo, name="Bob"))
     fetched = await db.get(UserType, hash_key=UserTypeT.bar)
     assert fetched.name == "Alice"
 
 
-async def test_range_key_enum(db):
+async def test_range_key_enum(db: DynamoDB):
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.bar, name="Alice"))
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
     fetched = await db.get(UserVersion, hash_key="u1", range_key=UserTypeT.foo)
     assert fetched.name == "Bob"
 
 
-async def test_str_enum_hash_key(db):
+async def test_str_enum_hash_key(db: DynamoDB):
     await db.put(StatusUser(status=UserStatusT.active, name="Alice"))
 
     fetched = await db.get(StatusUser, hash_key=UserStatusT.active)
@@ -246,7 +246,7 @@ async def test_str_enum_hash_key(db):
     assert fetched == StatusUser(status=UserStatusT.active, name="Alice")
 
 
-async def test_delete_supports_enum_keys(db):
+async def test_delete_supports_enum_keys(db: DynamoDB):
     await db.put(UserType(user_type=UserTypeT.bar, name="Alice"))
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
 
@@ -257,7 +257,7 @@ async def test_delete_supports_enum_keys(db):
     assert await db.get(UserVersion, hash_key="u1", range_key=UserTypeT.foo) is None
 
 
-async def test_get_projection_supports_enum_keys(db):
+async def test_get_projection_supports_enum_keys(db: DynamoDB):
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
 
     fetched = await db.get(

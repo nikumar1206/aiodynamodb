@@ -3,13 +3,14 @@ from datetime import datetime
 import pytest
 from pydantic_core import TzInfo
 
-from aiodynamodb import DynamoModel, HashKey, UpdateAttr, table
+from aiodynamodb import DynamoDB, DynamoModel, HashKey, UpdateAttr, table
+from aiodynamodb._serializers import DESERIALIZER
 from aiodynamodb.custom_types import Timestamp
 from tests.unit.entities import Basket, ComplexOrder, Item, User, UserType, UserTypeT, UserVersion
 
 
 @pytest.mark.parametrize("initial", [[], [Item(qty=1, price=10.9, name="foo")]])
-async def test_update_appends_nested_list_and_combines_set(db, initial):
+async def test_update_appends_nested_list_and_combines_set(db: DynamoDB, initial):
     created_at = datetime(2020, 1, 1, tzinfo=TzInfo())
     await db.put(ComplexOrder(order_id="o1", created_at=created_at, total=100, basket=Basket(items=initial)))
     added = [Item(qty=2, price=5.5, name="bar"), Item(qty=3, price=2.5, name="baz")]
@@ -28,7 +29,7 @@ async def test_update_appends_nested_list_and_combines_set(db, initial):
 
 
 @pytest.mark.parametrize("indexed_path", [False, True])
-async def test_update_removes_list_element_by_index(db, indexed_path):
+async def test_update_removes_list_element_by_index(db: DynamoDB, indexed_path):
     items = [Item(qty=i, price=1, name=str(i)) for i in range(3)]
     created_at = datetime(2020, 1, 1, tzinfo=TzInfo())
     await db.put(ComplexOrder(order_id="o1", created_at=created_at, total=100, basket=Basket(items=items)))
@@ -72,7 +73,7 @@ def test_remove_rejects_index_on_already_indexed_path():
 
 @pytest.mark.parametrize("initial", [None, ["a"]])
 @pytest.mark.parametrize("method, expected", [("append", ["a", "b", "c"]), ("prepend", ["b", "c", "a"])])
-async def test_append_prepend_create_missing_list_by_default(db, initial, method, expected):
+async def test_append_prepend_create_missing_list_by_default(db: DynamoDB, initial, method, expected):
     @table("list_append_defaults")
     class Tagged(DynamoModel):
         item_id: HashKey[str]
@@ -92,7 +93,7 @@ async def test_append_prepend_create_missing_list_by_default(db, initial, method
     assert updated.tags == (expected if initial else ["b", "c"])
 
 
-async def test_append_if_not_exists_false_requires_existing_list(db):
+async def test_append_if_not_exists_false_requires_existing_list(db: DynamoDB):
     @table("list_append_strict")
     class Tagged(DynamoModel):
         item_id: HashKey[str]
@@ -123,7 +124,7 @@ def test_append_and_prepend_expression_shapes():
     assert strict.update_expression == "SET #n0.#n1 = list_append(:v0, #n0.#n1)"
 
 
-async def test_append_omits_none_fields_like_put(db):
+async def test_append_omits_none_fields_like_put(db: DynamoDB):
     from pydantic import BaseModel
 
     class Sub(BaseModel):
@@ -139,9 +140,9 @@ async def test_append_omits_none_fields_like_put(db):
     await db.put(Holder(item_id="i1", subs=[Sub(a=1)]))
     await db.update(Holder, hash_key="i1", update_expression={UpdateAttr("subs").append([Sub(a=2)])})
 
-    raw_table = await db._table("list_append_none")
-    raw = (await raw_table.get_item(Key={"item_id": "i1"}))["Item"]
-    assert raw["subs"] == [{"a": 1}, {"a": 2}]
+    async with db._client() as client:
+        response = await client.get_item(TableName="list_append_none", Key={"item_id": {"S": "i1"}})
+    assert DESERIALIZER.deserialize(response["Item"]["subs"]) == [{"a": 1}, {"a": 2}]
 
 
 @pytest.mark.parametrize("method", ["add", "delete"])
@@ -150,7 +151,7 @@ def test_frozenset_accepted_for_set_actions(method):
     assert attr.value == frozenset({"a"})
 
 
-async def test_update_supports_high_level_update_expression(db):
+async def test_update_supports_high_level_update_expression(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice", email="alice@example.com"))
 
     updated = await db.update(
@@ -163,7 +164,7 @@ async def test_update_supports_high_level_update_expression(db):
     assert updated == User(user_id="u1", name="Bob", email="alice@example.com")
 
 
-async def test_update_serializes_timestamp_fields(db):
+async def test_update_serializes_timestamp_fields(db: DynamoDB):
     @table("update_events")
     class Event(DynamoModel):
         event_id: HashKey[str]
@@ -183,7 +184,7 @@ async def test_update_serializes_timestamp_fields(db):
     assert updated == Event(event_id="e1", processed_at=ts)
 
 
-async def test_update_supports_nested_field_paths(db):
+async def test_update_supports_nested_field_paths(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo")])
     created_at = datetime(2020, 1, 1, tzinfo=TzInfo())
     await db.put(ComplexOrder(order_id="o1", created_at=created_at, total=100, basket=basket))
@@ -200,7 +201,7 @@ async def test_update_supports_nested_field_paths(db):
     assert updated.basket.items[0].qty == 7
 
 
-async def test_update_supports_atomic_counter_increment(db):
+async def test_update_supports_atomic_counter_increment(db: DynamoDB):
     @table("counter_values")
     class Counter(DynamoModel):
         counter_id: HashKey[str]
@@ -226,7 +227,7 @@ async def test_update_supports_atomic_counter_increment(db):
     assert second == Counter(counter_id="c1", value=5)
 
 
-async def test_update_supports_specific_indexed_list_element(db):
+async def test_update_supports_specific_indexed_list_element(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo"), Item(qty=2, price=5.5, name="bar")])
     created_at = datetime(2020, 1, 1, tzinfo=TzInfo())
     await db.put(ComplexOrder(order_id="o1", created_at=created_at, total=100, basket=basket))
@@ -244,7 +245,7 @@ async def test_update_supports_specific_indexed_list_element(db):
     assert updated.basket.items[1].qty == 9
 
 
-async def test_update_returns_model_instance(db):
+async def test_update_returns_model_instance(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice", email="alice@example.com"))
 
     updated = await db.update(
@@ -257,7 +258,7 @@ async def test_update_returns_model_instance(db):
     assert updated == User(user_id="u1", name="Bob", email="alice@example.com")
 
 
-async def test_update_returns_none_without_return_values(db):
+async def test_update_returns_none_without_return_values(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice", email="alice@example.com"))
 
     updated = await db.update(
@@ -269,7 +270,7 @@ async def test_update_returns_none_without_return_values(db):
     assert updated is None
 
 
-async def test_update_supports_remove_add_and_delete_actions(db):
+async def test_update_supports_remove_add_and_delete_actions(db: DynamoDB):
     @table("counter_users")
     class CounterUser(DynamoModel):
         user_id: HashKey[str]
@@ -321,7 +322,7 @@ async def test_update_supports_remove_add_and_delete_actions(db):
         pytest.param({"a", "b"}, {"b", "c"}, {"a", "b", "c"}, id="deduplicate-members"),
     ],
 )
-async def test_update_adds_set_members(db, initial, added, expected):
+async def test_update_adds_set_members(db: DynamoDB, initial, added, expected):
     @table("set_additions")
     class TaggedItem(DynamoModel):
         item_id: HashKey[str]
@@ -351,7 +352,7 @@ async def test_update_adds_set_members(db, initial, added, expected):
         pytest.param({"a", "b", "c"}, None, id="remove-all-members"),
     ],
 )
-async def test_update_deletes_set_members(db, removed, expected):
+async def test_update_deletes_set_members(db: DynamoDB, removed, expected):
     @table("set_deletions")
     class TaggedItem(DynamoModel):
         item_id: HashKey[str]
@@ -371,7 +372,7 @@ async def test_update_deletes_set_members(db, removed, expected):
     assert await db.get(TaggedItem, hash_key="i1") == updated
 
 
-async def test_update_supports_enum_hash_key(db):
+async def test_update_supports_enum_hash_key(db: DynamoDB):
     await db.put(UserType(user_type=UserTypeT.bar, name="Alice"))
 
     updated = await db.update(
@@ -384,7 +385,7 @@ async def test_update_supports_enum_hash_key(db):
     assert updated == UserType(user_type=UserTypeT.bar, name="Alice Updated")
 
 
-async def test_update_supports_enum_range_key(db):
+async def test_update_supports_enum_range_key(db: DynamoDB):
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
 
     updated = await db.update(
@@ -454,7 +455,7 @@ def test_update_expression_accepts_list_and_preserves_order():
     assert built.expression_attribute_names == {"#n0": "email", "#n1": "name"}
 
 
-async def test_update_accepts_list_of_actions(db):
+async def test_update_accepts_list_of_actions(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice"))
     updated = await db.update(
         User,
@@ -466,7 +467,7 @@ async def test_update_accepts_list_of_actions(db):
 
 
 @pytest.mark.parametrize("existing, expected", [(None, "first@example.com"), ("keep@example.com", "keep@example.com")])
-async def test_set_if_not_exists(db, existing, expected):
+async def test_set_if_not_exists(db: DynamoDB, existing, expected):
     await db.put(User(user_id="u1", name="Alice", email=existing))
     updated = await db.update(
         User,

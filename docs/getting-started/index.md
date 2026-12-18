@@ -25,7 +25,7 @@ uv add --optional testing aiodynamodb  # for test support
 
 ## AWS credentials
 
-`aiodynamodb` uses `aioboto3` under the hood, which reads credentials the same way as the standard AWS SDK:
+`aiodynamodb` uses `aiobotocore` under the hood, which reads credentials the same way as the standard AWS SDK:
 
 For local development, you can either configure a local profile (via localstack or similar) or use `mock_dynamodb()` from the testing module — no real AWS needed.
 

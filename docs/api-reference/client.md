@@ -13,15 +13,17 @@ Async DynamoDB client for working with `DynamoModel` entities. Maps model metada
 
 ```python
 DynamoDB(
-    session: aioboto3.Session | None = None,
+    session: AioSession | None = None,
     hash_key_types: dict[Any, str] = ...,
 )
 ```
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `session` | `aioboto3.Session | None` | `None` | Optional aioboto3 session. A new one is created if omitted. |
+| `session` | `AioSession | None` | `None` | Optional aiobotocore session. A new one is created if omitted. |
 | `hash_key_types` | `dict[Any, str]` | Built-in map | Mapping from Python type to DynamoDB attribute type (`"S"`, `"N"`, `"B"`). The built-in map includes `str`, `int`, `float`, `bytes`, `datetime`, timestamp custom types, `IntEnum`, and `StrEnum`. Override to add custom key types. |
+
+To supply a custom session, use `aiobotocore.session.get_session()`. Existing `aioboto3.Session` instances can still be passed if your application installs aioboto3 separately.
 
 ### Context manager
 

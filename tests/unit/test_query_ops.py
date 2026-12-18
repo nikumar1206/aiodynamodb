@@ -3,11 +3,11 @@ from datetime import datetime
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic_core import TzInfo
 
-from aiodynamodb import ProjectionAttr
+from aiodynamodb import DynamoDB, ProjectionAttr
 from tests.unit.entities import Basket, ComplexOrder, Item, Order, UserType, UserTypeT, UserVersion
 
 
-async def test_query_returns_paginated_results(db):
+async def test_query_returns_paginated_results(db: DynamoDB):
     await db.put(Order(order_id="o1", created_at="2026-01-01", total=100))
     await db.put(Order(order_id="o1", created_at="2026-01-02", total=200))
     await db.put(Order(order_id="o1", created_at="2026-01-03", total=300))
@@ -32,7 +32,7 @@ async def test_query_returns_paginated_results(db):
     ]
 
 
-async def test_query_supports_exclusive_start_key(db):
+async def test_query_supports_exclusive_start_key(db: DynamoDB):
     await db.put(Order(order_id="o1", created_at="2026-01-01", total=100))
     await db.put(Order(order_id="o1", created_at="2026-01-02", total=200))
     await db.put(Order(order_id="o1", created_at="2026-01-03", total=300))
@@ -63,7 +63,7 @@ async def test_query_supports_exclusive_start_key(db):
     assert [item.created_at for item in remaining] == ["2026-01-02", "2026-01-03"]
 
 
-async def test_query_applies_filter_expression(db):
+async def test_query_applies_filter_expression(db: DynamoDB):
     await db.put(Order(order_id="o1", created_at="2026-01-01", total=100))
     await db.put(Order(order_id="o1", created_at="2026-01-02", total=200))
     await db.put(Order(order_id="o1", created_at="2026-01-03", total=300))
@@ -80,7 +80,7 @@ async def test_query_applies_filter_expression(db):
     assert [item.total for item in filtered] == [200, 300]
 
 
-async def test_query_index(db):
+async def test_query_index(db: DynamoDB):
     await db.put(Order(order_id="o1", created_at="2026-01-01", total=100))
     await db.put(Order(order_id="o1", created_at="2026-01-02", total=200))
     await db.put(Order(order_id="o1", created_at="2026-01-03", total=300))
@@ -98,7 +98,7 @@ async def test_query_index(db):
     assert [item.total for item in filtered] == [200, 300]
 
 
-async def test_query_lsi_index(db):
+async def test_query_lsi_index(db: DynamoDB):
     await db.put(Order(order_id="o1", created_at="2026-01-01", total=100))
     await db.put(Order(order_id="o1", created_at="2026-01-02", total=200))
     await db.put(Order(order_id="o1", created_at="2026-01-03", total=300))
@@ -116,7 +116,7 @@ async def test_query_lsi_index(db):
     assert [item.total for item in filtered] == [200, 300]
 
 
-async def test_complex_item(db):
+async def test_complex_item(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo")])
     await db.put(
         ComplexOrder(order_id="o1", created_at=datetime(2020, 1, 1, tzinfo=TzInfo()), total=100, basket=basket)
@@ -154,7 +154,7 @@ async def test_complex_item(db):
     ]
 
 
-async def test_query_serializes_custom_key_condition_values(db):
+async def test_query_serializes_custom_key_condition_values(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo")])
 
     await db.put(
@@ -180,7 +180,7 @@ async def test_query_serializes_custom_key_condition_values(db):
     assert [item.total for item in filtered] == [200, 300]
 
 
-async def test_query_returns_model_instances(db):
+async def test_query_returns_model_instances(db: DynamoDB):
     await db.put(Order(order_id="o1", created_at="2026-01-01", total=100))
     await db.put(Order(order_id="o1", created_at="2026-01-02", total=200))
 
@@ -198,7 +198,7 @@ async def test_query_returns_model_instances(db):
     ]
 
 
-async def test_query_supports_projection_expression_with_filter(db):
+async def test_query_supports_projection_expression_with_filter(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo")])
 
     await db.put(
@@ -217,7 +217,7 @@ async def test_query_supports_projection_expression_with_filter(db):
     assert projected[0].order_id == "o1"
 
 
-async def test_deep_filter(db):
+async def test_deep_filter(db: DynamoDB):
     basket = Basket(items=[Item(qty=1, price=10.9, name="foo")])
     basket2 = Basket(items=[Item(qty=2, price=10.9, name="foo")])
 
@@ -243,7 +243,7 @@ async def test_deep_filter(db):
     assert [item.total for item in filtered] == [300]
 
 
-async def test_query_supports_enum_hash_key_condition(db):
+async def test_query_supports_enum_hash_key_condition(db: DynamoDB):
     await db.put(UserType(user_type=UserTypeT.bar, name="Alice"))
     await db.put(UserType(user_type=UserTypeT.foo, name="Bob"))
 
@@ -256,7 +256,7 @@ async def test_query_supports_enum_hash_key_condition(db):
     assert items == [UserType(user_type=UserTypeT.bar, name="Alice")]
 
 
-async def test_query_supports_enum_range_key_condition_and_projection(db):
+async def test_query_supports_enum_range_key_condition_and_projection(db: DynamoDB):
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.bar, name="Alice"))
     await db.put(UserVersion(user_id="u2", user_type=UserTypeT.bar, name="Carol"))

@@ -1,19 +1,15 @@
 import asyncio
-from collections.abc import AsyncIterator, Collection
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Collection
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 from enum import IntEnum, StrEnum
-from typing import Any, Literal, Self, assert_never, cast, get_args, get_origin
+from typing import Any, Literal, Protocol, Self, assert_never, cast, get_args, get_origin
 
-import aioboto3
-from aioboto3.session import ResourceCreatorContext
-from aiobotocore.session import ClientCreatorContext
+from aiobotocore.session import AioSession, get_session
 from boto3.dynamodb.conditions import ConditionBase
 from pydantic import TypeAdapter
-from types_aiobotocore_dynamodb import DynamoDBServiceResource
 from types_aiobotocore_dynamodb.client import DynamoDBClient, Exceptions
 from types_aiobotocore_dynamodb.literals import BillingModeType, TableClassType
-from types_aiobotocore_dynamodb.service_resource import Table
 from types_aiobotocore_dynamodb.type_defs import (
     AttributeDefinitionTypeDef,
     CreateGlobalTableInputTypeDef,
@@ -35,7 +31,6 @@ from aiodynamodb._serializers import (
     _resolve_key_annotation,
     _serialize_custom_attribute,
     _to_dynamo_compatible,
-    _unwrap_binary,
 )
 from aiodynamodb._util import (
     ConditionExpression,
@@ -125,7 +120,8 @@ def _to_partial_model[T: DynamoModel](item: Raw, model: type[T]) -> T:
             cache_key = (model, fname)
             ta = _partial_field_type_adapters.get(cache_key)
             if ta is None:
-                ta = TypeAdapter(finfo.annotation)
+                annotation = finfo.annotation
+                ta = TypeAdapter(type(None) if annotation is None else annotation)
                 _partial_field_type_adapters[cache_key] = ta
             validated[fname] = ta.validate_python(item[fname])
         elif not finfo.is_required():
@@ -134,18 +130,14 @@ def _to_partial_model[T: DynamoModel](item: Raw, model: type[T]) -> T:
     return model.model_construct(**validated)
 
 
-def _to_model[T: DynamoModel](item: Raw, model: type[T], _is_raw_dynamo: bool = False, _partial: bool = False) -> T:
-    if _is_raw_dynamo:
-        if _partial:
-            deserialized = {k: DESERIALIZER._to_dynamo(v) for k, v in item.items()}
-            return _to_partial_model(deserialized, model)
-        return model.from_dynamo(item)
-    # boto3 resource responses may contain Binary wrappers that Pydantic cannot
-    # validate as `bytes` directly — unwrap them first.
-    item = _unwrap_binary(item)
+def _deserialize_attributes(item: Raw) -> Raw:
+    return {key: DESERIALIZER.deserialize(value) for key, value in item.items()}
+
+
+def _to_model[T: DynamoModel](item: Raw, model: type[T], *, _partial: bool = False) -> T:
     if _partial:
-        return _to_partial_model(item, model)
-    return model.model_validate(item)
+        return _to_partial_model(_deserialize_attributes(item), model)
+    return model.from_dynamo(item)
 
 
 def _merge_expression_attribute_names(
@@ -173,6 +165,12 @@ def _merge_expression_attribute_names(
     return merged
 
 
+class _ClientSession(Protocol):
+    def client(
+        self, service_name: Literal["dynamodb"], /, **kwargs: Any
+    ) -> AbstractAsyncContextManager[DynamoDBClient]: ...
+
+
 class DynamoDB:
     """Async DynamoDB client for working with `DynamoModel` entities.
 
@@ -182,33 +180,27 @@ class DynamoDB:
 
     def __init__(
         self,
-        session: aioboto3.Session | None = None,
+        session: AioSession | _ClientSession | None = None,
         hash_key_types: dict[Any, str] = _KEY_TO_TYPE,
         **kwargs: Any,
     ):
         """Create a client instance.
 
         Args:
-            session: Optional `aioboto3` session. If omitted, a new session is created.
+            session: Optional async AWS session. Defaults to an `aiobotocore` session.
             hash_key_types: Mapping of Python types to DynamoDB type codes.
-            **kwargs: Extra keyword arguments forwarded to both
-                `session.resource()` and `session.client()` (e.g.
+            **kwargs: Extra keyword arguments forwarded when creating the client (e.g.
                 `endpoint_url`, `region_name`, `config`).
         """
-        self._session = session or aioboto3.Session()
+        self._session = session if session is not None else get_session()
         self.hash_key_types = hash_key_types
         self._boto_kwargs = kwargs
         self._exceptions: Exceptions | None = None
-        self._held_resource: DynamoDBServiceResource | None = None
         self._held_client: DynamoDBClient | None = None
-        self._resource_ctx: ResourceCreatorContext[DynamoDBServiceResource] | None = None
-        self._client_ctx: ClientCreatorContext[DynamoDBClient] | None = None
-        self._resource_lock: asyncio.Lock = asyncio.Lock()
-        self._client_lock: asyncio.Lock = asyncio.Lock()
-        self._table_cache: dict[str, Table] = {}
+        self._client_ctx: AbstractAsyncContextManager[DynamoDBClient] | None = None
+        self._client_lock = asyncio.Lock()
 
     async def __aenter__(self) -> Self:
-        await self._ensure_resource()
         await self._ensure_client()
         return self
 
@@ -217,41 +209,23 @@ class DynamoDB:
 
     async def close(self) -> None:
         """Release held connections. Call when done if not using as a context manager."""
-        self._table_cache.clear()
-        if self._resource_ctx is not None:
-            await self._resource_ctx.__aexit__(None, None, None)
-            self._held_resource = None
-            self._resource_ctx = None
-        if self._client_ctx is not None:
-            await self._client_ctx.__aexit__(None, None, None)
+        async with self._client_lock:
+            ctx = self._client_ctx
             self._held_client = None
             self._client_ctx = None
-
-    async def _table(self, table_name: str) -> Table:
-        if table_name not in self._table_cache:
-            resource = await self._ensure_resource()
-            self._table_cache[table_name] = await resource.Table(table_name)
-        return self._table_cache[table_name]
-
-    async def _ensure_resource(self) -> DynamoDBServiceResource:
-        if self._held_resource is not None:
-            return self._held_resource
-        async with self._resource_lock:
-            if self._held_resource is None:
-                self._resource_ctx = self._session.resource("dynamodb", **self._boto_kwargs)
-                self._held_resource = await self._resource_ctx.__aenter__()
-        assert self._held_resource is not None
-        return self._held_resource
+            if ctx is not None:
+                await ctx.__aexit__(None, None, None)
 
     async def _ensure_client(self) -> DynamoDBClient:
-        if self._held_client is not None:
-            return self._held_client
         async with self._client_lock:
             if self._held_client is None:
-                self._client_ctx = self._session.client("dynamodb", **self._boto_kwargs)
-                self._held_client = await self._client_ctx.__aenter__()
-        assert self._held_client is not None
-        return self._held_client
+                create_client = (
+                    self._session.create_client if isinstance(self._session, AioSession) else self._session.client
+                )
+                ctx = create_client("dynamodb", **self._boto_kwargs)
+                self._held_client = await ctx.__aenter__()
+                self._client_ctx = ctx
+            return self._held_client
 
     async def exceptions(self):
         """Return the boto3 DynamoDB exception namespace for error handling."""
@@ -268,9 +242,9 @@ class DynamoDB:
             condition_expression: Optional conditional expression for guarded
                 writes.
         """
-        args = _condition_expressions(type(item), condition_expression)
-        table = await self._table(item.Meta.table_name)
-        await table.put_item(Item=item.to_dynamo_compatible(), **args)
+        args = _condition_expressions_for_client(type(item), condition_expression)
+        async with self._client() as client:
+            await client.put_item(TableName=item.Meta.table_name, Item=item.to_dynamo(), **args)
 
     async def delete[T: DynamoModel](
         self,
@@ -289,10 +263,10 @@ class DynamoDB:
             condition_expression: Optional conditional expression that must match
                 for the delete to succeed.
         """
-        key = _build_key(model, hash_key=hash_key, range_key=range_key)
-        args = _condition_expressions(model, condition_expression)
-        table = await self._table(model.Meta.table_name)
-        await table.delete_item(Key=key, **args)
+        key = _build_dynamo_key(model, hash_key=hash_key, range_key=range_key)
+        args = _condition_expressions_for_client(model, condition_expression)
+        async with self._client() as client:
+            await client.delete_item(TableName=model.Meta.table_name, Key=key, **args)
 
     async def update[T: DynamoModel](
         self,
@@ -322,7 +296,8 @@ class DynamoDB:
             otherwise `None`.
         """
         args: dict[str, Any] = {
-            "Key": _build_key(model, hash_key=hash_key, range_key=range_key),
+            "TableName": model.Meta.table_name,
+            "Key": _build_dynamo_key(model, hash_key=hash_key, range_key=range_key),
         }
         if return_values is not None:
             args["ReturnValues"] = return_values
@@ -341,10 +316,10 @@ class DynamoDB:
         )
         ev = args.get("ExpressionAttributeValues", {}) | _to_dynamo_compatible(built.expression_attribute_values)
         if ev:
-            args["ExpressionAttributeValues"] = ev
+            args["ExpressionAttributeValues"] = _serialize_attributes(ev)
 
-        table = await self._table(model.Meta.table_name)
-        response = await table.update_item(**args)
+        async with self._client() as client:
+            response = await client.update_item(**args)
 
         item = response.get("Attributes")
         if not item:
@@ -374,20 +349,15 @@ class DynamoDB:
         Returns:
             Validated model instance when found, otherwise `None`.
         """
-        meta = model.Meta
-        key = {meta.hash_key: _serialize_custom_attribute(model, meta.hash_key, hash_key)}
-        if meta.range_key and range_key is not None:
-            serialized = _serialize_custom_attribute(model, meta.range_key, range_key)
-            key[meta.range_key] = serialized
-
         args: dict[str, Any] = {
-            "Key": key,
+            "TableName": model.Meta.table_name,
+            "Key": _build_dynamo_key(model, hash_key=hash_key, range_key=range_key),
             "ConsistentRead": consistent_reads,
         }
         args.update(_projection_expression(model, projection_expression))
 
-        table = await self._table(meta.table_name)
-        resp = await table.get_item(**args)
+        async with self._client() as client:
+            resp = await client.get_item(**args)
         item = resp.get("Item")
         if item is None:
             return None
@@ -466,23 +436,26 @@ class DynamoDB:
                 query_args["ExpressionAttributeNames"] = merged_names
 
         if exclusive_start_key is not None:
-            query_args["ExclusiveStartKey"] = exclusive_start_key
+            query_args["ExclusiveStartKey"] = _serialize_attributes(exclusive_start_key)
         if return_consumed_capacity:
             query_args["ReturnConsumedCapacity"] = "TOTAL"
 
-        table = await self._table(meta.table_name)
+        if "ExpressionAttributeValues" in query_args:
+            query_args["ExpressionAttributeValues"] = _serialize_attributes(query_args["ExpressionAttributeValues"])
 
         while True:
-            page = await table.query(**query_args)
+            async with self._client() as client:
+                page = await client.query(TableName=meta.table_name, **query_args)
+            last_key = page.get("LastEvaluatedKey")
             yield QueryResult(
                 items=[
                     _to_model(item, model, _partial=projection_expression is not None) for item in page.get("Items", [])
                 ],
-                last_evaluated_key=page.get("LastEvaluatedKey"),
+                last_evaluated_key=_deserialize_attributes(last_key) if last_key is not None else None,
             )
-            if "LastEvaluatedKey" not in page:
+            if not last_key:
                 break
-            query_args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+            query_args["ExclusiveStartKey"] = last_key
 
     async def scan[T: DynamoModel](
         self,
@@ -523,7 +496,7 @@ class DynamoDB:
         if limit is not None:
             scan_args["Limit"] = limit
         if exclusive_start_key is not None:
-            scan_args["ExclusiveStartKey"] = exclusive_start_key
+            scan_args["ExclusiveStartKey"] = _serialize_attributes(exclusive_start_key)
         if return_consumed_capacity:
             scan_args["ReturnConsumedCapacity"] = "TOTAL"
 
@@ -540,19 +513,22 @@ class DynamoDB:
             if merged_names:
                 scan_args["ExpressionAttributeNames"] = merged_names
 
-        table = await self._table(meta.table_name)
+        if "ExpressionAttributeValues" in scan_args:
+            scan_args["ExpressionAttributeValues"] = _serialize_attributes(scan_args["ExpressionAttributeValues"])
 
         while True:
-            page = await table.scan(**scan_args)
+            async with self._client() as client:
+                page = await client.scan(TableName=meta.table_name, **scan_args)
+            last_key = page.get("LastEvaluatedKey")
             yield QueryResult(
                 items=[
                     _to_model(item, model, _partial=projection_expression is not None) for item in page.get("Items", [])
                 ],
-                last_evaluated_key=page.get("LastEvaluatedKey"),
+                last_evaluated_key=_deserialize_attributes(last_key) if last_key is not None else None,
             )
-            if "LastEvaluatedKey" not in page:
+            if not last_key:
                 break
-            scan_args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+            scan_args["ExclusiveStartKey"] = last_key
 
     async def transact_get[T: DynamoModel](
         self, requests: list[TransactGet[T]], *, return_consumed_capacity=False
@@ -592,7 +568,7 @@ class DynamoDB:
             if item is None:
                 results.append(None)
                 continue
-            results.append(_to_model(item, request.model, True, _partial=request.projection_expression is not None))
+            results.append(_to_model(item, request.model, _partial=request.projection_expression is not None))
         if len(results) < len(requests):
             results.extend([None] * (len(requests) - len(results)))
         return results
@@ -671,7 +647,7 @@ class DynamoDB:
                     # merge items
                     ev = update_item.get("ExpressionAttributeValues", {}) | built.expression_attribute_values
                     if ev:
-                        update_item["ExpressionAttributeValues"] = _to_dynamo_expression_values(ev)
+                        update_item["ExpressionAttributeValues"] = _serialize_attributes(ev)
 
                     transact_items.append({"Update": update_item})
 
@@ -754,7 +730,7 @@ class DynamoDB:
             if model is None:
                 continue
             is_partial = table_name in tables_with_projection
-            parsed_items[model] = [_to_model(item, model, True, _partial=is_partial) for item in items]
+            parsed_items[model] = [_to_model(item, model, _partial=is_partial) for item in items]
         return BatchGetResult(
             items=parsed_items,
             unprocessed_keys=response.get("UnprocessedKeys", {}),
@@ -911,11 +887,7 @@ class DynamoDB:
             return await client.delete_table(TableName=meta.table_name)
 
     @asynccontextmanager
-    async def _resource(self) -> AsyncIterator[DynamoDBServiceResource]:
-        yield await self._ensure_resource()
-
-    @asynccontextmanager
-    async def _client(self) -> AsyncIterator[DynamoDBClient]:
+    async def _client(self) -> AsyncGenerator[DynamoDBClient, None]:
         yield await self._ensure_client()
 
 
@@ -932,7 +904,7 @@ def _build_dynamo_key(model: type[DynamoModel], *, hash_key: KeyT, range_key: Ke
     return {k: SERIALIZER._to_dynamo(v) for k, v in key.items()}
 
 
-def _to_dynamo_expression_values(values: dict[str, Any]) -> dict[str, Any]:
+def _serialize_attributes(values: dict[str, Any]) -> dict[str, Any]:
     serialized = _to_dynamo_compatible(values)
     return {k: SERIALIZER._to_dynamo(v) for k, v in serialized.items()}
 
@@ -945,7 +917,7 @@ def _condition_expressions_for_client(
 ) -> ConditionExpression:
     payload = _condition_expressions(model, expression, builder=builder)
     if "ExpressionAttributeValues" in payload:
-        payload["ExpressionAttributeValues"] = _to_dynamo_expression_values(payload["ExpressionAttributeValues"])
+        payload["ExpressionAttributeValues"] = _serialize_attributes(payload["ExpressionAttributeValues"])
     return payload
 
 

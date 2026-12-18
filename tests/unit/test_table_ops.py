@@ -4,7 +4,7 @@ import pytest
 from boto3.dynamodb.conditions import Key
 from pydantic import ValidationError, create_model
 
-from aiodynamodb import DynamoModel, HashKey, RangeKey, table
+from aiodynamodb import DynamoDB, DynamoModel, HashKey, RangeKey, table
 from aiodynamodb.models import GSI, LSI
 from tests.unit.entities import UserStatusT, UserTypeT
 
@@ -21,7 +21,7 @@ from tests.unit.entities import UserStatusT, UserTypeT
         (Literal[UserStatusT.active], [UserStatusT.active], "S"),
     ],
 )
-async def test_literal_keys_roundtrip(db, key_name, annotation, values, attribute_type):
+async def test_literal_keys_roundtrip(db: DynamoDB, key_name, annotation, values, attribute_type):
     fields = {"pk": (str, ...), "sk": (str, ...)}
     fields[key_name] = (annotation, ...)
     model = table("literal_keys", hash_key="pk", range_key="sk")(
@@ -50,7 +50,7 @@ async def test_literal_keys_roundtrip(db, key_name, annotation, values, attribut
         assert await db.get(model, hash_key=keys["pk"], range_key=keys["sk"]) is None
 
 
-async def test_literal_key_annotations_and_indexes(db):
+async def test_literal_key_annotations_and_indexes(db: DynamoDB):
     @table(
         "literal_indexes",
         indexes=[GSI("by_kind", hash_key="kind", range_key="version"), LSI("by_version", range_key="version")],
@@ -77,7 +77,7 @@ async def test_literal_key_annotations_and_indexes(db):
 @pytest.mark.parametrize(
     "annotation", [Literal[True], Literal[None], Literal["foo", 1], Literal[1, True], Literal["foo", None]]
 )
-async def test_create_table_rejects_unsupported_literal_keys(db, key_name, annotation):
+async def test_create_table_rejects_unsupported_literal_keys(db: DynamoDB, key_name, annotation):
     fields = {"pk": (str, ...), "sk": (str, ...)}
     fields[key_name] = (annotation, ...)
     model = table("bad_literal_keys", hash_key="pk", range_key="sk")(
@@ -87,7 +87,7 @@ async def test_create_table_rejects_unsupported_literal_keys(db, key_name, annot
         await db.create_table(model)
 
 
-async def test_create_table_supports_optional_settings_and_delete_table(db):
+async def test_create_table_supports_optional_settings_and_delete_table(db: DynamoDB):
     @table("events", hash_key="event_id")
     class Event(DynamoModel):
         event_id: str
@@ -106,7 +106,7 @@ async def test_create_table_supports_optional_settings_and_delete_table(db):
     assert delete_response["TableDescription"]["TableName"] == "events"
 
 
-async def test_create_table_rejects_unsupported_key_type(db):
+async def test_create_table_rejects_unsupported_key_type(db: DynamoDB):
     @table("bad_keys", hash_key="event_id")
     class BadEvent(DynamoModel):
         event_id: bool
