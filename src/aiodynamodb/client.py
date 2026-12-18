@@ -115,7 +115,8 @@ def _to_partial_model[T: DynamoModel](item: Raw, model: type[T]) -> T:
             cache_key = (model, fname)
             ta = _partial_field_type_adapters.get(cache_key)
             if ta is None:
-                ta = TypeAdapter(finfo.annotation)
+                annotation = finfo.annotation
+                ta = TypeAdapter(type(None) if annotation is None else annotation)
                 _partial_field_type_adapters[cache_key] = ta
             validated[fname] = ta.validate_python(item[fname])
         elif not finfo.is_required():
