@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 from enum import IntEnum, StrEnum
@@ -880,7 +880,7 @@ class DynamoDB:
             return await client.delete_table(TableName=meta.table_name)
 
     @asynccontextmanager
-    async def _client(self) -> AsyncIterator[DynamoDBClient]:
+    async def _client(self) -> AsyncGenerator[DynamoDBClient, None]:
         yield await self._ensure_client()
 
 
