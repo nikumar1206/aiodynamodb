@@ -1,9 +1,9 @@
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Collection
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 from enum import IntEnum, StrEnum
-from typing import Any, Literal, Protocol, Self, assert_never, cast
+from typing import Any, Literal, Protocol, Self, assert_never, cast, get_args, get_origin
 
 from aiobotocore.session import AioSession, get_session
 from boto3.dynamodb.conditions import ConditionBase
@@ -77,6 +77,11 @@ _KEY_TO_TYPE = {
 def _key_attribute_type(annotation: Any, key_types: dict[Any, str]) -> Literal["B", "N", "S"] | None:
     if annotation in key_types:
         return cast(Literal["B", "N", "S"], key_types[annotation])
+    if get_origin(annotation) is Literal:
+        attribute_types = {_key_attribute_type(type(value), key_types) for value in get_args(annotation)}
+        if len(attribute_types) == 1:
+            return attribute_types.pop()
+        return None
     if not isinstance(annotation, type):
         return None
     for key_type, attribute_type in key_types.items():
@@ -104,8 +109,8 @@ _partial_field_type_adapters: dict[tuple[type[DynamoModel], str], TypeAdapter[An
 def _to_partial_model[T: DynamoModel](item: Raw, model: type[T]) -> T:
     """Construct a model from a partial item (e.g. a projected result).
 
-    Fields present in ``item`` are validated and coerced (so Decimal becomes
-    int, etc.).  Fields absent from ``item`` fall back to their declared
+    Fields present in `item` are validated and coerced (so Decimal becomes
+    int, etc.).  Fields absent from `item` fall back to their declared
     default; required fields with no default are simply left unset on the
     resulting instance.
     """
@@ -141,9 +146,9 @@ def _merge_expression_attribute_names(
 ) -> dict[str, str] | None:
     """Merge name placeholders and reject conflicting placeholder reuse.
 
-    DynamoDB requires a placeholder like ``#n0`` to always refer to the same
+    DynamoDB requires a placeholder like `#n0` to always refer to the same
     attribute name within a single request. This helper preserves existing
-    mappings, adds new ones, and raises ``ValueError`` if the same placeholder
+    mappings, adds new ones, and raises `ValueError` if the same placeholder
     is bound to a different attribute.
     """
     if not existing:
@@ -167,9 +172,9 @@ class _ClientSession(Protocol):
 
 
 class DynamoDB:
-    """Async DynamoDB client for working with ``DynamoModel`` entities.
+    """Async DynamoDB client for working with `DynamoModel` entities.
 
-    The client maps model metadata from ``model.Meta`` to DynamoDB table
+    The client maps model metadata from `model.Meta` to DynamoDB table
     operations and returns validated model instances for reads/queries.
     """
 
@@ -252,7 +257,7 @@ class DynamoDB:
         """Delete an item by primary key.
 
         Args:
-            model: ``DynamoModel`` subclass mapped to the target table.
+            model: `DynamoModel` subclass mapped to the target table.
             hash_key: Partition key value.
             range_key: Sort key value, when the table defines one.
             condition_expression: Optional conditional expression that must match
@@ -268,7 +273,7 @@ class DynamoDB:
         model: type[T],
         *,
         hash_key: KeyT,
-        update_expression: set[UpdateAttr],
+        update_expression: Collection[UpdateAttr],
         range_key: KeyT | None = None,
         condition_expression: ConditionBase | None = None,
         return_values: ReturnValues | None = None,
@@ -276,18 +281,19 @@ class DynamoDB:
         """Update an item by key and optionally return updated attributes.
 
         Args:
-            model: ``DynamoModel`` subclass mapped to the target table.
+            model: `DynamoModel` subclass mapped to the target table.
             hash_key: Partition key value.
-            update_expression: Set of ``UpdateAttr(...)`` actions describing the
-                update to apply.
+            update_expression: `UpdateAttr(...)` actions describing the update
+                to apply. Any collection works; a list keeps clause order
+                deterministic. Actions may not target overlapping paths.
             range_key: Sort key value, when the table defines one.
             condition_expression: Optional conditional expression.
             return_values: Optional DynamoDB return mode (for example,
-                ``"ALL_NEW"``). When omitted, DynamoDB default behavior applies.
+                `"ALL_NEW"`). When omitted, DynamoDB default behavior applies.
 
         Returns:
-            Validated model instance when DynamoDB returns ``Attributes``;
-            otherwise ``None``.
+            Validated model instance when DynamoDB returns `Attributes`;
+            otherwise `None`.
         """
         args: dict[str, Any] = {
             "TableName": model.Meta.table_name,
@@ -333,15 +339,15 @@ class DynamoDB:
         """Get a single item by primary key.
 
         Args:
-            model: ``DynamoModel`` subclass mapped to the target table.
+            model: `DynamoModel` subclass mapped to the target table.
             hash_key: Partition key value.
             range_key: Sort key value, when the table defines one.
             consistent_reads: Whether to use strongly consistent reads.
-            projection_expression: Optional list of ``ProjectionAttr(...)``
+            projection_expression: Optional list of `ProjectionAttr(...)`
                 paths to project.
 
         Returns:
-            Validated model instance when found, otherwise ``None``.
+            Validated model instance when found, otherwise `None`.
         """
         args: dict[str, Any] = {
             "TableName": model.Meta.table_name,
@@ -374,7 +380,7 @@ class DynamoDB:
         """Query items and yield paginated results.
 
         Args:
-            model: ``DynamoModel`` subclass mapped to the target table.
+            model: `DynamoModel` subclass mapped to the target table.
             index_name: Optional index name to query.
             limit: Maximum number of items to evaluate per page.
             key_condition_expression: Key condition expression for the query.
@@ -383,13 +389,13 @@ class DynamoDB:
             return_consumed_capacity: Include consumed capacity information
                 (`"TOTAL"` in DynamoDB request).
             consistent_read: Whether to use strongly consistent reads.
-            scan_index_forward: Sort ascending when ``True``, descending when
-                ``False``.
-            projection_expression: Optional list of ``ProjectionAttr(...)``
+            scan_index_forward: Sort ascending when `True`, descending when
+                `False`.
+            projection_expression: Optional list of `ProjectionAttr(...)`
                 paths to project.
 
         Yields:
-            ``QueryResult`` pages containing validated model instances.
+            `QueryResult` pages containing validated model instances.
         """
         meta = model.Meta
 
@@ -465,22 +471,22 @@ class DynamoDB:
     ) -> AsyncIterator[QueryResult[T]]:
         """Scan all items in a table (or index) and yield paginated results.
 
-        Unlike ``query``, scan reads every item in the table and applies
-        ``filter_expression`` after the read. Use sparingly on large tables.
+        Unlike `query`, scan reads every item in the table and applies
+        `filter_expression` after the read. Use sparingly on large tables.
 
         Args:
-            model: ``DynamoModel`` subclass mapped to the target table.
+            model: `DynamoModel` subclass mapped to the target table.
             index_name: Optional GSI or LSI name to scan.
             limit: Maximum number of items to evaluate per page.
             filter_expression: Optional attribute filter applied after the scan.
             exclusive_start_key: Pagination token from a previous page.
             consistent_read: Strongly consistent reads (not supported on GSIs).
             return_consumed_capacity: Include consumed capacity in the response.
-            projection_expression: Optional list of ``ProjectionAttr(...)``
+            projection_expression: Optional list of `ProjectionAttr(...)`
                 paths to project.
 
         Yields:
-            ``QueryResult`` pages containing validated model instances.
+            `QueryResult` pages containing validated model instances.
         """
         meta = model.Meta
 
@@ -535,7 +541,7 @@ class DynamoDB:
                 (`"TOTAL"` in DynamoDB request).
 
         Returns:
-            Ordered list of validated model instances or ``None`` for missing
+            Ordered list of validated model instances or `None` for missing
             items, in request order.
         """
         transact_items = []
@@ -577,8 +583,8 @@ class DynamoDB:
     ) -> TransactWriteItemsOutputTypeDef:
         """Execute up to 100 transactional write operations atomically.
 
-        Supported operations are ``TransactPut``, ``TransactDelete``,
-        ``TransactConditionCheck``, and ``TransactUpdate``.
+        Supported operations are `TransactPut`, `TransactDelete`,
+        `TransactConditionCheck`, and `TransactUpdate`.
         """
         transact_items: list[dict[str, Any]] = []
         for operation in operations:
@@ -666,7 +672,7 @@ class DynamoDB:
         *,
         return_consumed_capacity=False,
     ) -> BatchGetResult:
-        """Fetch up to 100 items using DynamoDB ``batch_get_item``.
+        """Fetch up to 100 items using DynamoDB `batch_get_item`.
 
         Results are grouped by model type and include unprocessed keys from
         DynamoDB when throttling occurs.
@@ -737,7 +743,7 @@ class DynamoDB:
         return_consumed_capacity=False,
         return_item_collection_metrics=False,
     ) -> BatchWriteResult:
-        """Write up to 25 items per request using DynamoDB ``batch_write_item``."""
+        """Write up to 25 items per request using DynamoDB `batch_write_item`."""
 
         request_items: dict[str, list[dict[str, Any]]] = {}
         for operation in operations:
@@ -774,10 +780,10 @@ class DynamoDB:
         tags: list[TagTypeDef] | None = None,
         table_class: TableClassType | None = None,
     ) -> CreateTableOutputTypeDef:
-        """Create a table for a ``DynamoModel`` definition.
+        """Create a table for a `DynamoModel` definition.
 
         Args:
-            model: ``DynamoModel`` subclass containing table metadata.
+            model: `DynamoModel` subclass containing table metadata.
             billing_mode: DynamoDB billing mode.
             provisioned_throughput: Throughput settings for provisioned mode.
             tags: Optional table tags.
@@ -785,10 +791,10 @@ class DynamoDB:
 
         Notes:
             Global secondary indexes are taken from
-            ``model.Meta.global_secondary_indexes``.
+            `model.Meta.global_secondary_indexes`.
 
         Returns:
-            Raw ``create_table`` response from the DynamoDB API.
+            Raw `create_table` response from the DynamoDB API.
         """
         meta = model.Meta
         attribute_types: dict[str, Literal["B", "N", "S"]] = {}
@@ -852,11 +858,11 @@ class DynamoDB:
         """Create a global table from an existing table.
 
         Args:
-            model: ``DynamoModel`` subclass containing table metadata.
+            model: `DynamoModel` subclass containing table metadata.
             regions: Replica regions to attach to the global table.
 
         Returns:
-            Raw ``create_global_table`` response from the DynamoDB API.
+            Raw `create_global_table` response from the DynamoDB API.
         """
         meta = model.Meta
 
@@ -870,10 +876,10 @@ class DynamoDB:
             return await client.create_global_table(**request)
 
     async def delete_table[T: DynamoModel](self, model: type[T]) -> DeleteTableOutputTypeDef:
-        """Delete the table associated with a ``DynamoModel``.
+        """Delete the table associated with a `DynamoModel`.
 
         Returns:
-            Raw ``delete_table`` response from the DynamoDB API.
+            Raw `delete_table` response from the DynamoDB API.
         """
         meta = model.Meta
         client: DynamoDBClient
