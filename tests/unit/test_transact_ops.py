@@ -190,7 +190,6 @@ def test_transact_get_projection_parses_partial_raw_enum_key_model():
             "user_type": {"N": "1"},
         },
         UserVersion,
-        True,
         _partial=True,
     )
 
@@ -199,7 +198,7 @@ def test_transact_get_projection_parses_partial_raw_enum_key_model():
     assert not hasattr(parsed, "name")
 
 
-async def test_transact_write_supports_enum_key_operations(db):
+async def test_transact_write_supports_enum_key_operations(db: DynamoDB) -> None:
     await db.put(UserType(user_type=UserTypeT.foo, name="Existing"))
     await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
 

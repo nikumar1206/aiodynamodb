@@ -1,6 +1,6 @@
 # aiodynamodb
 
-Async DynamoDB client + lightweight model layer built on `aioboto3` and Pydantic v2.
+Async DynamoDB client + lightweight model layer built on `aiobotocore` and Pydantic v2.
 
 [![PyPI](https://img.shields.io/pypi/v/aiodynamodb)](https://pypi.org/project/aiodynamodb/)
 [![Python](https://img.shields.io/pypi/pyversions/aiodynamodb)](https://pypi.org/project/aiodynamodb/)
@@ -8,7 +8,7 @@ Async DynamoDB client + lightweight model layer built on `aioboto3` and Pydantic
 
 ## Features
 
-- Fully async API built on `aioboto3`
+- Fully async API built on `aiobotocore`
 - Pydantic v2 models for validation and typed data access
 - Table mapping via `@table(...)` decorator with GSI/LSI support
 - Persistent connection pooling via context manager

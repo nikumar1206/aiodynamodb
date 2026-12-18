@@ -1,7 +1,7 @@
 """
 aiodynamodb - Async DynamoDB ORM with Pydantic.
 
-An async-first DynamoDB ORM built on aioboto3 and Pydantic v2.
+An async-first DynamoDB ORM built on aiobotocore and Pydantic v2.
 Note, not threadsafe.
 
 Example:

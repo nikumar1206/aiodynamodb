@@ -142,7 +142,7 @@ async def test_query_pagination():
 
 ## What aiomoto mocks
 
-`aiomoto` intercepts all `aioboto3` network calls and emulates DynamoDB in memory. This includes:
+`aiomoto` intercepts all `aiobotocore` network calls and emulates DynamoDB in memory. This includes:
 
 - `put_item`, `get_item`, `delete_item`, `update_item`
 - `query`, `scan`
