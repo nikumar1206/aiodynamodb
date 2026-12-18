@@ -57,6 +57,14 @@ Full documentation is available at **[aiodynamodb.com](https://aiodynamodb.com)*
 - [Guides](https://aiodynamodb.com/guides/) — CRUD, queries, scans, transactions, batch ops, custom types, and more
 - [API Reference](https://aiodynamodb.com/api-reference/)
 
+## Agent skill
+
+The [aiodynamodb agent skill](skills/aiodynamodb/SKILL.md) gives coding agents runnable examples and guidance for models, queries, updates, and tests. Install it in a project with an Agent Skills-compatible client using the Skills CLI.
+
+```bash
+npx skills add nikumar1206/aiodynamodb --skill aiodynamodb
+```
+
 ## Contributing
 
 Clone the repo and install dev dependencies:
