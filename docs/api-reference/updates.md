@@ -18,23 +18,39 @@ UpdateAttr("roles").delete({"admin"})
 
 ### Action methods
 
-#### `.set(value: Any) -> UpdateAttr`
+#### `.set(value: Any, *, if_not_exists: bool = False) -> UpdateAttr`
 
-Set the attribute to a value.
+Set the attribute to a value. `set(None)` removes the attribute. With
+`if_not_exists=True` the value is written only when the attribute is absent
+(`SET path = if_not_exists(path, :value)`).
 
 ```python
 UpdateAttr("name").set("Alice Smith")
 UpdateAttr("address.city").set("New York")
 UpdateAttr("basket.items[1].qty").set(9)
+UpdateAttr("created_at").set(now, if_not_exists=True)
 ```
 
-#### `.append(value: list[Any]) -> UpdateAttr`
+#### `.append(value: list[Any], *, if_not_exists: bool = True) -> UpdateAttr`
 
-Append elements to an existing list using `SET path = list_append(path, value)`.
-Pass a list, even when appending a single element. The target list must exist.
+Append elements to a list using `SET path = list_append(path, value)`.
+Pass a list, even when appending a single element. By default a missing list is
+treated as empty (`list_append(if_not_exists(path, :empty), value)`), so the
+first append creates it. Pass `if_not_exists=False` to require the list to
+already exist.
 
 ```python
 UpdateAttr("basket.items").append([Item(qty=1, price=2.5, name="new")])
+UpdateAttr("basket.items").append([item], if_not_exists=False)
+```
+
+#### `.prepend(value: list[Any], *, if_not_exists: bool = True) -> UpdateAttr`
+
+Prepend elements to a list using `SET path = list_append(value, path)`. Same
+semantics as `.append()` otherwise.
+
+```python
+UpdateAttr("basket.items").prepend([Item(qty=1, price=2.5, name="first")])
 ```
 
 #### `.remove(index: int | None = None) -> UpdateAttr`
@@ -49,10 +65,12 @@ UpdateAttr("basket.items[1]").remove()  # equivalent indexed removal
 
 List elements are removed by zero-based, non-negative index, not by value.
 Subsequent elements shift down. Omitting the index removes the whole attribute.
+Passing an index when the path already ends in one (`UpdateAttr("items[0]").remove(1)`)
+raises `ValueError`.
 
-#### `.add(value: int | float | Decimal | set[Any]) -> UpdateAttr`
+#### `.add(value: int | float | Decimal | Set[Any]) -> UpdateAttr`
 
-Add a number to a numeric attribute, or add elements to a DynamoDB set.
+Add a number to a numeric attribute, or add elements to a DynamoDB set (`set` or `frozenset`).
 List operands are rejected; use `.append([...])` for lists.
 
 ```python
@@ -60,9 +78,9 @@ UpdateAttr("login_count").add(1)
 UpdateAttr("tags").add({"new-tag"})
 ```
 
-#### `.delete(value: set[Any]) -> UpdateAttr`
+#### `.delete(value: Set[Any]) -> UpdateAttr`
 
-Remove elements from a DynamoDB set attribute.
+Remove elements from a DynamoDB set attribute (`set` or `frozenset`).
 List operands are rejected; use `.remove(index)` for list elements.
 
 ```python
@@ -78,9 +96,20 @@ UpdateAttr("roles").delete({"admin"})
 | List element | `UpdateAttr("items[0]")` | Zero-based list index |
 | Nested in list | `UpdateAttr("basket.items[1].qty")` | Combined path |
 
+Traversing a list field without an index (`"basket.items.qty"`) raises
+`ValueError`; the index must be explicit. The same rule applies to
+`ProjectionAttr` and condition/filter `Attr` paths.
+
+### Path uniqueness
+
+DynamoDB allows each document path to appear only once per update, and
+rejects overlapping paths (`items` together with `items[0]`, or `basket`
+together with `basket.total`). `UpdateExpressionBuilder` validates this
+up-front and raises `ValueError` naming both paths.
+
 ### Hashing
 
-`UpdateAttr` instances are used in `set[UpdateAttr]`, so they are hashable. The hash is based on `(action_type, attribute_name, frozen_value)`.
+`UpdateAttr` instances are hashable so they can be passed in a `set`, though a `list` is preferred for deterministic clause order. The hash is based on the action type, attribute path, list-operation flags, and a frozen copy of the value.
 
 ---
 
@@ -92,16 +121,16 @@ class Action(Enum):
     REMOVE = "REMOVE"
     ADD = "ADD"
     DELETE = "DELETE"
-    APPEND = "APPEND"
 ```
 
 The action type set on an `UpdateAttr` after calling one of its action methods.
-`APPEND` compiles into a DynamoDB `SET` clause with `list_append`.
+Values map 1:1 to DynamoDB update clauses; `.append()` and `.prepend()` are
+`SET` actions that compile to `list_append`.
 
 ---
 
 ## `UpdateExpressionBuilder`
 
-Internal class used by the client to compile a `set[UpdateAttr]` into a DynamoDB `UpdateExpression` string with `ExpressionAttributeNames` and `ExpressionAttributeValues`.
+Internal class used by the client to compile a collection of `UpdateAttr` into a DynamoDB `UpdateExpression` string with `ExpressionAttributeNames` and `ExpressionAttributeValues`.
 
 You do not need to use this directly — it is invoked internally by `db.update()` and `TransactUpdate`.
