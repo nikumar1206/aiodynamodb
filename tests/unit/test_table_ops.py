@@ -1,9 +1,9 @@
 import pytest
 
-from aiodynamodb import DynamoModel, HashKey, RangeKey, table
+from aiodynamodb import DynamoDB, DynamoModel, HashKey, RangeKey, table
 
 
-async def test_create_table_supports_optional_settings_and_delete_table(db):
+async def test_create_table_supports_optional_settings_and_delete_table(db: DynamoDB):
     @table("events", hash_key="event_id")
     class Event(DynamoModel):
         event_id: str
@@ -22,7 +22,7 @@ async def test_create_table_supports_optional_settings_and_delete_table(db):
     assert delete_response["TableDescription"]["TableName"] == "events"
 
 
-async def test_create_table_rejects_unsupported_key_type(db):
+async def test_create_table_rejects_unsupported_key_type(db: DynamoDB):
     @table("bad_keys", hash_key="event_id")
     class BadEvent(DynamoModel):
         event_id: bool

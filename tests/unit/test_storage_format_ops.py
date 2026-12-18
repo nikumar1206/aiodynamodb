@@ -4,12 +4,12 @@ from pydantic import BaseModel
 from pydantic_core import TzInfo
 from types_aiobotocore_dynamodb import DynamoDBClient
 
-from aiodynamodb import DynamoModel, HashKey, RangeKey, table
+from aiodynamodb import DynamoDB, DynamoModel, HashKey, RangeKey, table
 from aiodynamodb.custom_types import JSONStr, Timestamp, TimestampMillis
 from tests.unit.entities import Basket, Item
 
 
-async def test_items_are_stored_in_the_correct_raw_format(db):
+async def test_items_are_stored_in_the_correct_raw_format(db: DynamoDB):
     class JsonData(BaseModel):
         f1: bool
         f2: str

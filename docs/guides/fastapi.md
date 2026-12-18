@@ -5,7 +5,7 @@ This guide shows how to use **`aiodynamodb`** with **FastAPI** in an idiomatic, 
 ## Installation
 
 ```bash
-pip install fastapi uvicorn aioboto3 aiodynamodb pydantic
+pip install fastapi uvicorn aiodynamodb pydantic
 ```
 
 ## Define DynamoDB Models
@@ -24,14 +24,13 @@ class User(DynamoModel):
 ## Setup a Reusable DynamoDB Dependency
 
 ```python
-from aioboto3 import Session
 from aiodynamodb import DynamoDB
 from fastapi import Depends
 from typing import Annotated
 
 
 async def get_db():
-    async with DynamoDB(session=Session()) as db:
+    async with DynamoDB() as db:
         yield db
 
 

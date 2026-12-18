@@ -19,7 +19,7 @@ _FAKE_AWS_CREDENTIALS = {
 async def mock_dynamodb(
     *models: type[DynamoModel],
     patch_env: bool = True,
-) -> AsyncGenerator[DynamoDB]:
+) -> AsyncGenerator[DynamoDB, None]:
     """Async context manager that provides a mocked DynamoDB instance for testing.
 
     Starts the aiomoto mock, creates tables for all provided models, and yields
@@ -45,8 +45,7 @@ async def mock_dynamodb(
         raise ImportError("mock_dynamodb requires the 'testing' extra: pip install aiodynamodb[testing]") from e
 
     with patch.dict(os.environ, _FAKE_AWS_CREDENTIALS) if patch_env else nullcontext():
-        async with mock_aws():
-            db = DynamoDB()
+        async with mock_aws(), DynamoDB() as db:
             for model in models:
                 await db.create_table(model)
             yield db

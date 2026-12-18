@@ -1,10 +1,10 @@
 from boto3.dynamodb.conditions import Attr
 
-from aiodynamodb import ProjectionAttr
+from aiodynamodb import DynamoDB, ProjectionAttr
 from tests.unit.entities import Order, User, UserType, UserTypeT
 
 
-async def test_scan_returns_all_items(db):
+async def test_scan_returns_all_items(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice"))
     await db.put(User(user_id="u2", name="Bob"))
     await db.put(User(user_id="u3", name="Carol"))
@@ -15,12 +15,12 @@ async def test_scan_returns_all_items(db):
     assert {u.user_id for u in items} == {"u1", "u2", "u3"}
 
 
-async def test_scan_empty_table(db):
+async def test_scan_empty_table(db: DynamoDB):
     items = [item async for page in db.scan(User) for item in page.items]
     assert items == []
 
 
-async def test_scan_with_filter_expression(db):
+async def test_scan_with_filter_expression(db: DynamoDB):
     await db.put(Order(order_id="o1", created_at="2026-01-01", total=100))
     await db.put(Order(order_id="o2", created_at="2026-01-01", total=500))
     await db.put(Order(order_id="o3", created_at="2026-01-01", total=200))
@@ -31,7 +31,7 @@ async def test_scan_with_filter_expression(db):
     assert items[0].order_id == "o2"
 
 
-async def test_scan_pagination(db):
+async def test_scan_pagination(db: DynamoDB):
     for i in range(5):
         await db.put(User(user_id=f"u{i}", name=f"User{i}"))
 
@@ -45,7 +45,7 @@ async def test_scan_pagination(db):
     assert pages[-1].last_evaluated_key is None
 
 
-async def test_scan_with_projection(db):
+async def test_scan_with_projection(db: DynamoDB):
     await db.put(User(user_id="u1", name="Alice", email="alice@example.com"))
 
     items = [
@@ -60,7 +60,7 @@ async def test_scan_with_projection(db):
     assert items[0].email is None
 
 
-async def test_scan_index(db):
+async def test_scan_index(db: DynamoDB):
     await db.put(Order(order_id="o1", created_at="2026-01-01", total=100))
     await db.put(Order(order_id="o2", created_at="2026-01-02", total=100))
     await db.put(Order(order_id="o3", created_at="2026-01-01", total=999))
@@ -75,7 +75,7 @@ async def test_scan_index(db):
     assert {i.order_id for i in items} == {"o1", "o2"}
 
 
-async def test_scan_supports_enum_key_filter_and_projection(db):
+async def test_scan_supports_enum_key_filter_and_projection(db: DynamoDB):
     await db.put(UserType(user_type=UserTypeT.bar, name="Alice"))
     await db.put(UserType(user_type=UserTypeT.foo, name="Bob"))
 

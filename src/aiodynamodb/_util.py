@@ -1,7 +1,7 @@
 """Internal helpers for building DynamoDB expression payloads.
 
 These functions convert high-level condition and projection inputs into the
-request fragments expected by boto/aioboto3. They are shared across read and
+request fragments expected by DynamoDB. They are shared across read and
 write APIs so placeholder handling stays consistent.
 """
 
