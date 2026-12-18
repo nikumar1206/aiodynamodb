@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import cast
 
 import pytest
 from boto3.dynamodb.conditions import Attr
@@ -199,10 +200,11 @@ def test_transact_get_projection_parses_partial_raw_enum_key_model():
 
 
 async def test_transact_write_supports_enum_key_operations(db: DynamoDB) -> None:
-    await db.put(UserType(user_type=UserTypeT.foo, name="Existing"))
-    await db.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
+    client = cast(DynamoDB, db)
+    await client.put(UserType(user_type=UserTypeT.foo, name="Existing"))
+    await client.put(UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob"))
 
-    await db.transact_write([
+    await client.transact_write([
         TransactPut(UserType(user_type=UserTypeT.bar, name="Alice")),
         TransactConditionCheck(
             UserType,
@@ -217,10 +219,10 @@ async def test_transact_write_supports_enum_key_operations(db: DynamoDB) -> None
         ),
     ])
 
-    await db.transact_write([
+    await client.transact_write([
         TransactDelete(UserType, hash_key=UserTypeT.bar),
     ])
 
-    updated = await db.get(UserVersion, hash_key="u1", range_key=UserTypeT.foo)
+    updated = await client.get(UserVersion, hash_key="u1", range_key=UserTypeT.foo)
     assert updated == UserVersion(user_id="u1", user_type=UserTypeT.foo, name="Bob Updated")
-    assert await db.get(UserType, hash_key=UserTypeT.bar) is None
+    assert await client.get(UserType, hash_key=UserTypeT.bar) is None
